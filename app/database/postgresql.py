@@ -60,6 +60,18 @@ class PostgreSQLScanner(BaseScanner):
             # Set session timeout
             with self.connection.cursor() as cursor:
                 cursor.execute(f"SET statement_timeout = {self.config.query_timeout * 1000}")
+            
+            # Check current search_path to see what schemas are accessible
+            with self.connection.cursor() as cursor:
+                cursor.execute("SHOW search_path;")
+                search_path = cursor.fetchone()[0]
+                print(f"🔍 Current search_path: {search_path}")
+                
+                # Check if our target schema is in the search path
+                if self.config.schema not in search_path:
+                    print(f"⚠️  Warning: Schema '{self.config.schema}' is not in search_path")
+                    print(f"   This might cause issues with table discovery")
+                
         except Exception as e:
             raise ConnectionError(f"Failed to connect to PostgreSQL: {e}")
     
@@ -71,6 +83,25 @@ class PostgreSQLScanner(BaseScanner):
     
     def get_tables(self) -> List[str]:
         """Get list of table names in the schema."""
+        # First, let's check what schemas exist and their table counts
+        schema_check_query = """
+        SELECT 
+            table_schema,
+            COUNT(*) as table_count
+        FROM information_schema.tables 
+        WHERE table_type = 'BASE TABLE'
+        GROUP BY table_schema
+        ORDER BY table_count DESC;
+        """
+        
+        schema_results = self._execute_query(schema_check_query)
+        print(f"🔍 Schema analysis:")
+        for row in schema_results:
+            schema_name = row[0]  # First element is schema name
+            table_count = row[1]  # Second element is count
+            print(f"   Schema '{schema_name}': {table_count} tables")
+        
+        # Now get tables from the specified schema only
         query = """
         SELECT DISTINCT table_name
         FROM information_schema.tables
@@ -80,6 +111,21 @@ class PostgreSQLScanner(BaseScanner):
         """
         
         results = self._execute_query(query, (self.config.schema,))
+        table_count = len(results)
+        print(f"📊 Found {table_count} tables in schema '{self.config.schema}'")
+        
+        # Extract table names from tuples and show first few and last few for verification
+        if table_count > 0:
+            # Extract table names from tuples (each result is a tuple with one element)
+            table_names = [row[0] for row in results]
+            
+            if table_count <= 10:
+                print(f"   Tables: {', '.join(table_names)}")
+            else:
+                print(f"   First 5: {', '.join(table_names[:5])}")
+                print(f"   Last 5: {', '.join(table_names[-5:])}")
+        
+        # Return the table names as strings, not tuples
         return [row[0] for row in results]
     
     def get_table_columns(self, table_name: str) -> List[Column]:
@@ -208,6 +254,59 @@ class PostgreSQLScanner(BaseScanner):
                 "default_collation": results[0][2]
             }
         return {}
+    
+    def check_schema_health(self) -> dict:
+        """Check schema health and identify potential issues."""
+        print(f"🔍 Checking schema health for '{self.config.schema}'...")
+        
+        # Check if schema exists
+        schema_exists_query = """
+        SELECT EXISTS(
+            SELECT 1 FROM information_schema.schemata 
+            WHERE schema_name = %s
+        );
+        """
+        
+        schema_exists_result = self._execute_query(schema_exists_query, (self.config.schema,))
+        schema_exists = schema_exists_result[0][0]
+        print(f"   Schema exists: {schema_exists}")
+        
+        if not schema_exists:
+            print(f"   ⚠️  Schema '{self.config.schema}' does not exist!")
+            print(f"   🔍 Available schemas:")
+            available_schemas_query = """
+            SELECT schema_name 
+            FROM information_schema.schemata 
+            WHERE schema_name NOT IN ('information_schema', 'pg_catalog', 'pg_toast')
+            ORDER BY schema_name;
+            """
+            available_schemas = self._execute_query(available_schemas_query)
+            for schema in available_schemas:
+                print(f"      - {schema[0]}")
+            return {"exists": False, "available_schemas": [s[0] for s in available_schemas]}
+        
+        # Check table count by type
+        table_types_query = """
+        SELECT 
+            table_type,
+            COUNT(*) as count
+        FROM information_schema.tables 
+        WHERE table_schema = %s
+        GROUP BY table_type
+        ORDER BY count DESC;
+        """
+        
+        table_types = self._execute_query(table_types_query, (self.config.schema,))
+        print(f"   Table types in schema:")
+        for row in table_types:
+            table_type = row[0]  # First element is table type
+            count = row[1]       # Second element is count
+            print(f"      {table_type}: {count}")
+        
+        return {
+            "exists": True,
+            "table_types": {row[0]: row[1] for row in table_types}
+        }
     
     def get_table_constraints(self, table_name: str) -> dict:
         """Get all constraints for a specific table."""

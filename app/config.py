@@ -35,6 +35,37 @@ class GeminiConfig:
     timeout: int = 30
     rate_limit: int = 15
     rate_window: int = 60
+    
+    @property
+    def token_limits(self) -> dict:
+        """Get token limits for the configured model."""
+        limits = {
+            "gemini-pro": {
+                "input": 30720,
+                "output": 8192,
+                "safe_input": 25000,  # Leave room for response
+                "safe_output": 7000
+            },
+            "gemini-pro-vision": {
+                "input": 30720,
+                "output": 8192,
+                "safe_input": 25000,
+                "safe_output": 7000
+            },
+            "gemini-1.5-pro": {
+                "input": 1048576,  # 1M tokens
+                "output": 8192,
+                "safe_input": 1000000,
+                "safe_output": 7000
+            },
+            "gemini-1.5-flash": {
+                "input": 1048576,  # 1M tokens
+                "output": 8192,
+                "safe_input": 1000000,
+                "safe_output": 7000
+            }
+        }
+        return limits.get(self.model, limits["gemini-pro"])
 
 
 @dataclass

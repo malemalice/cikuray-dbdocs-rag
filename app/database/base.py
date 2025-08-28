@@ -57,8 +57,29 @@ class BaseScanner(ABC):
             # Connect to database
             self.connect()
             
+            # Check schema health first (PostgreSQL only)
+            if hasattr(self, 'check_schema_health'):
+                health_info = self.check_schema_health()
+                if not health_info.get('exists', True):
+                    print(f"❌ Schema '{self.config.schema}' does not exist!")
+                    print(f"💡 Available schemas: {', '.join(health_info.get('available_schemas', []))}")
+                    raise ValueError(f"Schema '{self.config.schema}' does not exist")
+            
             # Get all tables
             table_names = self.get_tables()
+            
+            # Validate table count
+            if len(table_names) > 1000:
+                print(f"⚠️  Warning: Found {len(table_names)} tables, which seems unusually high!")
+                print(f"   Expected around 800 tables based on user input")
+                print(f"   This might indicate a schema configuration issue")
+                
+                # Ask for confirmation to continue
+                response = input("   Continue with scanning? (y/N): ").strip().lower()
+                if response != 'y':
+                    print("   Scanning cancelled by user")
+                    raise ValueError("Scanning cancelled due to unexpected table count")
+            
             tables = []
             
             # Process each table
